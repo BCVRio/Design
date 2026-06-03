@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shipping Lanes — Particle Art</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #000;
+      overflow: hidden;
+      font-family: 'Courier New', monospace;
+    }
+    canvas { display: block; }
+
+    #hud {
+      position: fixed;
+      top: 20px;
+      left: 20px;
+      color: rgba(100, 220, 255, 0.7);
+      font-size: 11px;
+      line-height: 1.8;
+      pointer-events: none;
+      z-index: 10;
+    }
+    #hud .label { color: rgba(100, 220, 255, 0.4); font-size: 9px; letter-spacing: 2px; }
+    #hud .value { color: rgba(100, 220, 255, 0.9); }
+
+    #title {
+      position: fixed;
+      bottom: 30px;
+      left: 50%;
+      transform: translateX(-50%);
+      text-align: center;
+      color: rgba(255,255,255,0.15);
+      font-size: 10px;
+      letter-spacing: 4px;
+      text-transform: uppercase;
+      pointer-events: none;
+    }
+
+    #legend {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      color: rgba(255,255,255,0.5);
+      font-size: 10px;
+      line-height: 2;
+      pointer-events: none;
+    }
+    .leg-dot {
+      display: inline-block;
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <div id="hud">
+    <div class="label">VESSELS TRACKED</div>
+    <div class="value" id="hud-count">—</div>
+    <br>
+    <div class="label">ACTIVE LANES</div>
+    <div class="value" id="hud-lanes">—</div>
+    <br>
+    <div class="label">AVG SPEED (kn)</div>
+    <div class="value" id="hud-speed">—</div>
+    <br>
+    <div class="label">LIVE DATA</div>
+    <div class="value" id="hud-time">—</div>
+  </div>
+
+  <div id="legend">
+    <div><span class="leg-dot" style="background:#00d4ff"></span>Container</div>
+    <div><span class="leg-dot" style="background:#ff6b35"></span>Tanker</div>
+    <div><span class="leg-dot" style="background:#7fff00"></span>Bulk Carrier</div>
+    <div><span class="leg-dot" style="background:#ff00ff"></span>LNG/LPG</div>
+    <div><span class="leg-dot" style="background:#ffd700"></span>Ro-Ro / General</div>
+  </div>
+
+  <div id="title">Global Shipping Lanes · Particle Array · Live AIS Feed</div>
+
+  <script src="main.js"></script>
+</body>
+</html>
