@@ -1,8 +1,4 @@
-// ─── Shipping Lanes Particle Art ───────────────────────────────────────────
-// Uses MarineTraffic / VesselFinder public AIS feeds when available,
-// falls back to a procedurally-generated dataset seeded from real shipping
-// corridor data so the art is always alive.
-// ───────────────────────────────────────────────────────────────────────────
+// ─── Shipping Lanes Particle Art — Evolving Edition ────────────────────────
 
 const canvas = document.getElementById('c');
 const ctx    = canvas.getContext('2d');
@@ -13,409 +9,442 @@ function resize() {
   H = canvas.height = window.innerHeight;
 }
 resize();
-window.addEventListener('resize', () => { resize(); buildLaneField(); });
+window.addEventListener('resize', () => { resize(); });
 
-// ── Map projection helpers ───────────────────────────────────────────────
+// ── Map projection ───────────────────────────────────────────────────────
 function lonToX(lon) { return ((lon + 180) / 360) * W; }
 function latToY(lat) { return ((90 - lat) / 180) * H; }
 function xToLon(x)   { return (x / W) * 360 - 180; }
 function yToLat(y)   { return 90 - (y / H) * 180; }
 
-// ── Real major shipping lane waypoints (lon, lat) ────────────────────────
+// ── Shipping lane corridors ──────────────────────────────────────────────
 const LANES = [
-  // Trans-Pacific  (Asia → US West Coast)
-  { name: 'Trans-Pacific', color: '#00d4ff', type: 'container',
+  { name: 'Trans-Pacific',   color: '#00d4ff', type: 'container',
     waypoints: [[121,31],[140,35],[170,40],[200,45],[220,40],[235,34],[242,34]] },
-  // Trans-Atlantic (Europe → US East Coast)
-  { name: 'Trans-Atlantic', color: '#00d4ff', type: 'container',
-    waypoints: [[-8,51],[- 20,47],[-40,42],[-55,38],[-65,35],[-72,36],[-74,40]] },
-  // Asia → Europe (Suez)
-  { name: 'Suez–Europe', color: '#ffd700', type: 'general',
+  { name: 'Trans-Atlantic',  color: '#00d4ff', type: 'container',
+    waypoints: [[-8,51],[-20,47],[-40,42],[-55,38],[-65,35],[-72,36],[-74,40]] },
+  { name: 'Suez–Europe',     color: '#ffd700', type: 'general',
     waypoints: [[103,1],[80,10],[60,12],[43,13],[32,30],[30,32],[20,36],[10,38],[-5,36],[0,51]] },
-  // Cape of Good Hope route
-  { name: 'Cape Route', color: '#ff6b35', type: 'tanker',
+  { name: 'Cape Route',      color: '#ff6b35', type: 'tanker',
     waypoints: [[103,1],[90,-5],[60,-20],[20,-35],[0,-20],[-5,10],[-8,25],[0,51]] },
-  // Arabian Gulf → Asia
-  { name: 'Arabian–Asia', color: '#ff6b35', type: 'tanker',
+  { name: 'Arabian–Asia',    color: '#ff6b35', type: 'tanker',
     waypoints: [[56,24],[65,20],[72,18],[80,10],[90,5],[103,1],[120,20],[121,31]] },
-  // US Gulf → Europe
-  { name: 'Gulf–Europe', color: '#ff6b35', type: 'tanker',
+  { name: 'Gulf–Europe',     color: '#ff6b35', type: 'tanker',
     waypoints: [[-95,29],[-85,27],[-75,25],[-65,30],[-40,38],[-20,42],[-5,44],[0,51]] },
-  // Southeast Asia
-  { name: 'SE Asia Loop', color: '#7fff00', type: 'bulk',
+  { name: 'SE Asia Loop',    color: '#7fff00', type: 'bulk',
     waypoints: [[103,1],[110,5],[115,10],[119,18],[121,25],[121,31]] },
-  // Australia → Asia (coal/iron ore)
-  { name: 'Australia–Asia', color: '#7fff00', type: 'bulk',
+  { name: 'Australia–Asia',  color: '#7fff00', type: 'bulk',
     waypoints: [[150,-33],[140,-20],[130,-10],[120,0],[110,5],[103,1],[121,31]] },
-  // LNG — Qatar → Asia
-  { name: 'LNG Qatar–Asia', color: '#ff00ff', type: 'lng',
+  { name: 'LNG Qatar–Asia',  color: '#ff00ff', type: 'lng',
     waypoints: [[51,25],[65,20],[75,15],[85,8],[95,3],[103,1],[110,5],[121,31]] },
-  // LNG — US Gulf → Europe
-  { name: 'LNG US–Europe', color: '#ff00ff', type: 'lng',
+  { name: 'LNG US–Europe',   color: '#ff00ff', type: 'lng',
     waypoints: [[-93,30],[-80,28],[-65,32],[-40,38],[-10,44],[0,51],[5,54]] },
-  // North Sea / Baltic
-  { name: 'North Sea', color: '#ffd700', type: 'general',
+  { name: 'North Sea',       color: '#ffd700', type: 'general',
     waypoints: [[0,51],[5,55],[8,57],[10,58],[12,58],[18,59],[24,60]] },
-  // Mediterranean
-  { name: 'Mediterranean', color: '#ffd700', type: 'general',
+  { name: 'Mediterranean',   color: '#ffd700', type: 'general',
     waypoints: [[-5,36],[5,38],[14,38],[20,38],[28,38],[32,35],[36,33]] },
-  // Malacca–Japan
-  { name: 'Malacca–Japan', color: '#00d4ff', type: 'container',
+  { name: 'Malacca–Japan',   color: '#00d4ff', type: 'container',
     waypoints: [[103,1],[108,3],[112,5],[118,10],[121,20],[125,25],[130,30],[135,33],[139,35]] },
-  // US West Coast – South America
-  { name: 'Pacific–SAm', color: '#7fff00', type: 'bulk',
+  { name: 'Pacific–SAm',     color: '#7fff00', type: 'bulk',
     waypoints: [[-118,34],[-105,20],[-85,10],[-80,0],[-78,-10],[-75,-20],[-72,-33]] },
-  // Brazil – Europe
-  { name: 'Brazil–Europe', color: '#ff6b35', type: 'tanker',
+  { name: 'Brazil–Europe',   color: '#ff6b35', type: 'tanker',
     waypoints: [[-48,-23],[-40,-20],[-35,-10],[-30,0],[-20,15],[-10,30],[0,40],[5,48]] },
 ];
 
-// ── Lane field: a grid of "current" vectors blended from all lanes ────────
-const FIELD_W = 120, FIELD_H = 60;
-let field = [];    // { vx, vy, density }
+// Each lane gets runtime state for surges and phase
+LANES.forEach((l, i) => {
+  l.phase      = (i / LANES.length) * Math.PI * 2;  // staggered pulse phase
+  l.surgeLevel = 0;   // 0–1 surge intensity
+  l.nextSurge  = 4000 + Math.random() * 12000;       // ms until next surge
+  l.surgeTimer = 0;
+  l.activity   = 0.5 + Math.random() * 0.5;          // baseline busyness
+});
+
+// ── Noise ────────────────────────────────────────────────────────────────
+function makeNoise() {
+  const p = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) p[i] = i;
+  for (let i = 255; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i+1));
+    [p[i], p[j]] = [p[j], p[i]];
+  }
+  const perm = new Uint8Array(512);
+  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+
+  const fade = t => t*t*t*(t*(t*6-15)+10);
+  const lerp = (a,b,t) => a + t*(b-a);
+  const grad = (h, x, y) => {
+    const u = (h&2) ? x : y, v = (h&2) ? y : x;
+    return ((h&1)?-u:u) + ((h&4)?-v:v);
+  };
+  return (x, y) => {
+    const X = Math.floor(x)&255, Y = Math.floor(y)&255;
+    x -= Math.floor(x); y -= Math.floor(y);
+    const u = fade(x), v = fade(y);
+    const a=perm[X]+Y, b=perm[X+1]+Y;
+    return lerp(
+      lerp(grad(perm[a],x,y),     grad(perm[b],x-1,y),   u),
+      lerp(grad(perm[a+1],x,y-1), grad(perm[b+1],x-1,y-1), u), v
+    );
+  };
+}
+const noise = makeNoise();
+const noise2 = makeNoise(); // second independent noise for field drift
+
+// ── Flow field ────────────────────────────────────────────────────────────
+const FIELD_W = 100, FIELD_H = 50;
 
 function laneInfluence(lon, lat, lane) {
   let minDist = Infinity;
   for (let i = 0; i < lane.waypoints.length - 1; i++) {
-    const [x1,y1] = lane.waypoints[i];
-    const [x2,y2] = lane.waypoints[i+1];
-    const dx = x2-x1, dy = y2-y1;
-    const t  = Math.max(0, Math.min(1, ((lon-x1)*dx + (lat-y1)*dy) / (dx*dx+dy*dy)));
-    const px = x1 + t*dx, py = y1 + t*dy;
-    const d  = Math.hypot(lon-px, lat-py);
+    const [x1,y1] = lane.waypoints[i], [x2,y2] = lane.waypoints[i+1];
+    const dx=x2-x1, dy=y2-y1;
+    const t = Math.max(0, Math.min(1, ((lon-x1)*dx+(lat-y1)*dy)/(dx*dx+dy*dy)));
+    const d = Math.hypot(lon-x1-t*dx, lat-y1-t*dy);
     if (d < minDist) minDist = d;
   }
-  // influence decays with distance (degrees), lanes have ~3° half-width
-  return Math.exp(-minDist * minDist / 9);
+  return Math.exp(-minDist*minDist/9);
 }
 
-function buildLaneField() {
-  field = [];
+// Cached base field (lane skeleton, doesn't change)
+let baseField = [];
+function buildBaseField() {
+  baseField = [];
   for (let fy = 0; fy < FIELD_H; fy++) {
     for (let fx = 0; fx < FIELD_W; fx++) {
-      const lon = (fx / FIELD_W) * 360 - 180;
-      const lat = 90 - (fy / FIELD_H) * 180;
-      let vx = 0, vy = 0, totalW = 0;
+      const lon = (fx/FIELD_W)*360-180, lat = 90-(fy/FIELD_H)*180;
+      let vx=0, vy=0, totalW=0;
       LANES.forEach(lane => {
         const w = laneInfluence(lon, lat, lane);
         if (w < 0.001) return;
-        // direction = average tangent of nearest segment
-        for (let i = 0; i < lane.waypoints.length - 1; i++) {
-          const [x1,y1] = lane.waypoints[i];
-          const [x2,y2] = lane.waypoints[i+1];
-          const tang = Math.hypot(x2-x1, y2-y1);
-          vx += w * (x2-x1) / tang;
-          vy += w * (y2-y1) / tang;
+        for (let i=0; i<lane.waypoints.length-1; i++) {
+          const [x1,y1]=lane.waypoints[i], [x2,y2]=lane.waypoints[i+1];
+          const tang = Math.hypot(x2-x1,y2-y1);
+          vx += w*(x2-x1)/tang;
+          vy += w*(y2-y1)/tang;
         }
         totalW += w;
       });
-      const density = totalW / LANES.length;
-      const mag = Math.hypot(vx, vy) || 1;
-      field.push({ vx: vx/mag, vy: -vy/mag, density });
+      const mag = Math.hypot(vx,vy)||1;
+      baseField.push({ vx:vx/mag, vy:-vy/mag, density:totalW/LANES.length });
     }
   }
 }
-buildLaneField();
+buildBaseField();
 
-function sampleField(lon, lat) {
-  const fx = ((lon + 180) / 360) * (FIELD_W - 1);
-  const fy = ((90 - lat) / 180) * (FIELD_H - 1);
-  const xi = Math.floor(fx), yi = Math.floor(fy);
-  const tx = fx - xi, ty = fy - yi;
-  const idx = (y, x) => Math.min(FIELD_H-1,y)*FIELD_W + Math.min(FIELD_W-1,x);
-  const a = field[idx(yi,xi)],   b = field[idx(yi,xi+1)];
-  const c = field[idx(yi+1,xi)], d = field[idx(yi+1,xi+1)];
-  const lerp = (a,b,t) => a*(1-t)+b*t;
-  return {
-    vx: lerp(lerp(a.vx,b.vx,tx), lerp(c.vx,d.vx,tx), ty),
-    vy: lerp(lerp(a.vy,b.vy,tx), lerp(c.vy,d.vy,tx), ty),
-    density: lerp(lerp(a.density,b.density,tx), lerp(c.density,d.density,tx), ty),
-  };
+// Sample field with time-based drift layered on top
+function sampleField(lon, lat, t) {
+  const fx = ((lon+180)/360)*(FIELD_W-1);
+  const fy = ((90-lat)/180)*(FIELD_H-1);
+  const xi=Math.floor(fx), yi=Math.floor(fy);
+  const tx=fx-xi, ty=fy-yi;
+  const idx=(y,x)=>Math.min(FIELD_H-1,y)*FIELD_W+Math.min(FIELD_W-1,x);
+  const a=baseField[idx(yi,xi)], b=baseField[idx(yi,xi+1)];
+  const c=baseField[idx(yi+1,xi)], d=baseField[idx(yi+1,xi+1)];
+  const li=(a,b,t)=>a*(1-t)+b*t;
+  let vx = li(li(a.vx,b.vx,tx),li(c.vx,d.vx,tx),ty);
+  let vy = li(li(a.vy,b.vy,tx),li(c.vy,d.vy,tx),ty);
+  const density = li(li(a.density,b.density,tx),li(c.density,d.density,tx),ty);
+
+  // Animate: slow temporal drift via noise2
+  const driftScale = 0.0015, timeScale = 0.00008;
+  const dn = noise2(lon*driftScale + t*timeScale, lat*driftScale)*0.35;
+  const dn2= noise2(lon*driftScale, lat*driftScale + t*timeScale + 99)*0.35;
+  vx += dn; vy += dn2;
+  const mag = Math.hypot(vx,vy)||1;
+  return { vx:vx/mag, vy:vy/mag, density };
 }
 
-// ── Vessel type color map ────────────────────────────────────────────────
-const TYPE_COLORS = {
-  container: '#00d4ff',
-  tanker:    '#ff6b35',
-  bulk:      '#7fff00',
-  lng:       '#ff00ff',
-  general:   '#ffd700',
+// ── Global rhythm state ──────────────────────────────────────────────────
+const state = {
+  time: 0,          // ms elapsed
+  globalSpeed: 1,   // tide multiplier (0.4–1.8)
+  hue: 0,           // slow global hue rotation (degrees)
+  intensity: 1,     // overall glow pulse (0.7–1.3)
 };
 
-// ── Particle class ────────────────────────────────────────────────────────
+// ── Colour helpers ────────────────────────────────────────────────────────
+const TYPE_BASE = {
+  container: [0,   212, 255],
+  tanker:    [255, 107,  53],
+  bulk:      [127, 255,   0],
+  lng:       [255,   0, 255],
+  general:   [255, 215,   0],
+};
+
+function shiftedColor(type, alpha, timeShift) {
+  const [r,g,b] = TYPE_BASE[type] || [255,255,255];
+  // Rotate hue slowly over time
+  const angle = (state.hue + timeShift) * Math.PI / 180;
+  const cos = Math.cos(angle)*0.18, sin = Math.sin(angle)*0.18;
+  const nr = Math.min(255, Math.max(0, r + r*cos - g*sin));
+  const ng = Math.min(255, Math.max(0, g + r*sin + g*cos));
+  const nb = Math.min(255, Math.max(0, b));
+  const a  = Math.round(alpha*255).toString(16).padStart(2,'0');
+  return `rgba(${Math.round(nr)},${Math.round(ng)},${Math.round(nb)},${alpha})`;
+}
+
+function hexColor(type, alpha) {
+  const [r,g,b] = TYPE_BASE[type] || [255,255,255];
+  const a = Math.round(alpha*255).toString(16).padStart(2,'0');
+  return `#${r.toString(16).padStart(2,'0')}${g.toString(16).padStart(2,'0')}${b.toString(16).padStart(2,'0')}${a}`;
+}
+
+// ── Surge system ──────────────────────────────────────────────────────────
+function updateSurges(dt) {
+  LANES.forEach(lane => {
+    lane.surgeTimer += dt * 16.67;
+    if (lane.surgeTimer >= lane.nextSurge) {
+      lane.surgeLevel = 1;
+      lane.surgeTimer = 0;
+      lane.nextSurge  = 6000 + Math.random() * 18000;
+    }
+    // Decay surge
+    if (lane.surgeLevel > 0) {
+      lane.surgeLevel = Math.max(0, lane.surgeLevel - 0.008 * dt);
+    }
+  });
+}
+
+// ── Particle ──────────────────────────────────────────────────────────────
 class Particle {
-  constructor(ship) {
+  constructor(laneIdx, ship) {
+    this.laneIdx = laneIdx != null ? laneIdx : Math.floor(Math.random()*LANES.length);
     this.reset(ship);
   }
 
   reset(ship) {
+    const lane = LANES[this.laneIdx];
     if (ship) {
-      this.lon = ship.lon;
-      this.lat = ship.lat;
-      this.speed = ship.speed;        // knots, for display
-      this.baseColor = TYPE_COLORS[ship.type] || '#ffffff';
-      this.type = ship.type;
-      this.fromShip = true;
+      this.lon = ship.lon; this.lat = ship.lat;
+      this.speed = ship.speed;
+      this.type  = ship.type;
     } else {
-      // random spawn along a lane
-      const lane = LANES[Math.floor(Math.random() * LANES.length)];
-      const i = Math.floor(Math.random() * (lane.waypoints.length - 1));
+      const i = Math.floor(Math.random()*(lane.waypoints.length-1));
       const t = Math.random();
-      const [x1,y1] = lane.waypoints[i];
-      const [x2,y2] = lane.waypoints[i+1];
-      this.lon = x1 + t*(x2-x1);
-      this.lat = y1 + t*(y2-y1);
-      this.speed = 8 + Math.random() * 14;
-      this.baseColor = TYPE_COLORS[lane.type];
-      this.type = lane.type;
-      this.fromShip = false;
+      const [x1,y1]=lane.waypoints[i], [x2,y2]=lane.waypoints[i+1];
+      this.lon = x1+t*(x2-x1); this.lat = y1+t*(y2-y1);
+      this.speed = 7 + Math.random()*16;
+      this.type  = lane.type;
     }
-
-    this.x = lonToX(this.lon);
-    this.y = latToY(this.lat);
-    this.life = 0;
-    this.maxLife = 400 + Math.random() * 800;
-    this.size = 1.2 + Math.random() * 2;
-    this.trail = [];
-    this.trailLen = Math.floor(8 + Math.random() * 24);
-    this.noiseOff = Math.random() * 1000;
+    this.x        = lonToX(this.lon);
+    this.y        = latToY(this.lat);
+    this.life     = 0;
+    this.maxLife  = 350 + Math.random()*900;
+    this.baseSize = 1.1 + Math.random()*2.2;
+    this.trail    = [];
+    this.trailLen = Math.floor(6 + Math.random()*28);
+    this.noiseOff = Math.random()*2000;
+    this.mutateAt = 200 + Math.random()*400;  // life tick to maybe mutate type
+    this.mutated  = false;
+    this.birthHue = state.hue;
   }
 
-  update(dt, noise) {
-    this.trail.push({ x: this.x, y: this.y });
+  update(dt) {
+    this.trail.push({ x:this.x, y:this.y });
     if (this.trail.length > this.trailLen) this.trail.shift();
 
-    const f = sampleField(xToLon(this.x), yToLat(this.y));
-    // knots → ~pixels/frame (scaled heuristic for screen)
-    const spd = (this.speed / 20) * 0.6;
-    const nx = noise(this.x * 0.003 + this.noiseOff, this.y * 0.003);
-    const ny = noise(this.x * 0.003, this.y * 0.003 + this.noiseOff + 500);
+    const f   = sampleField(xToLon(this.x), yToLat(this.y), state.time);
+    const spd = (this.speed/20) * 0.55 * state.globalSpeed;
+    const nx  = noise(this.x*0.0025 + this.noiseOff, this.y*0.0025 + state.time*0.00004)*0.4;
+    const ny  = noise(this.x*0.0025, this.y*0.0025 + this.noiseOff + 700 + state.time*0.00004)*0.4;
 
-    this.x += (f.vx + nx * 0.3) * spd * W / 360 * dt;
-    this.y += (f.vy + ny * 0.3) * spd * H / 180 * dt;
+    // Surge pushes particles faster
+    const surge = LANES[this.laneIdx].surgeLevel;
+    const spdMul = 1 + surge * 1.8;
 
+    this.x += (f.vx + nx) * spd * spdMul * W/360 * dt;
+    this.y += (f.vy + ny) * spd * spdMul * H/180 * dt;
     this.life++;
-    // wrap around meridian
-    if (this.x < -10) this.x = W + 10;
-    if (this.x > W + 10) this.x = -10;
-    if (this.y < -10 || this.y > H + 10) this.life = this.maxLife + 1;
+
+    // Occasional type mutation (colour shift mid-journey)
+    if (!this.mutated && this.life > this.mutateAt && Math.random() < 0.002) {
+      const types = Object.keys(TYPE_BASE);
+      this.type   = types[Math.floor(Math.random()*types.length)];
+      this.mutated = true;
+    }
+
+    if (this.x < -10) this.x = W+10;
+    if (this.x > W+10) this.x = -10;
+    if (this.y < -10 || this.y > H+10) this.life = this.maxLife+1;
   }
 
-  draw(ctx) {
-    const alpha = Math.min(1, this.life / 60) * Math.max(0, 1 - (this.life - this.maxLife + 60) / 60);
+  draw() {
+    const progress = this.life / this.maxLife;
+    const alpha = Math.min(1, this.life/50) * Math.max(0, 1-(progress-0.85)/0.15);
     if (alpha <= 0) return;
 
-    // trail
+    const surge    = LANES[this.laneIdx].surgeLevel;
+    const sizeMul  = (1 + surge*0.8) * state.intensity;
+    const sz       = this.baseSize * sizeMul;
+    const glowRad  = sz * (3 + surge*3);
+    const hueShift = (state.hue - this.birthHue) * 0.4;
+
+    // Trail
     if (this.trail.length > 1) {
       ctx.beginPath();
       ctx.moveTo(this.trail[0].x, this.trail[0].y);
-      for (let i = 1; i < this.trail.length; i++) {
-        ctx.lineTo(this.trail[i].x, this.trail[i].y);
-      }
-      ctx.strokeStyle = this.baseColor + Math.round(alpha * 80).toString(16).padStart(2,'0');
-      ctx.lineWidth = this.size * 0.5;
+      for (let i=1; i<this.trail.length; i++) ctx.lineTo(this.trail[i].x, this.trail[i].y);
+      ctx.strokeStyle = shiftedColor(this.type, alpha*(0.25+surge*0.35), hueShift);
+      ctx.lineWidth   = sz*0.45;
       ctx.stroke();
     }
 
-    // particle glow
-    const grd = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, this.size * 3);
-    grd.addColorStop(0, this.baseColor + Math.round(alpha * 255).toString(16).padStart(2,'0'));
-    grd.addColorStop(1, this.baseColor + '00');
+    // Glow
+    const grd = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, glowRad);
+    grd.addColorStop(0, shiftedColor(this.type, alpha*(0.9+surge*0.3), hueShift));
+    grd.addColorStop(1, shiftedColor(this.type, 0, hueShift));
     ctx.beginPath();
-    ctx.arc(this.x, this.y, this.size * 3, 0, Math.PI * 2);
+    ctx.arc(this.x, this.y, glowRad, 0, Math.PI*2);
     ctx.fillStyle = grd;
     ctx.fill();
 
-    // core dot
+    // Core
     ctx.beginPath();
-    ctx.arc(this.x, this.y, this.size * 0.7, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff' + Math.round(alpha * 200).toString(16).padStart(2,'0');
+    ctx.arc(this.x, this.y, sz*0.65, 0, Math.PI*2);
+    ctx.fillStyle = `rgba(255,255,255,${alpha*(0.7+surge*0.3)})`;
     ctx.fill();
   }
 
   isDead() { return this.life > this.maxLife; }
 }
 
-// ── Simplex-style value noise (no dependency) ────────────────────────────
-function makeNoise() {
-  const perm = new Uint8Array(512);
-  const p    = new Uint8Array(256);
-  for (let i = 0; i < 256; i++) p[i] = i;
-  for (let i = 255; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i+1));
-    [p[i], p[j]] = [p[j], p[i]];
-  }
-  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
-
-  function fade(t) { return t*t*t*(t*(t*6-15)+10); }
-  function lerp(a,b,t) { return a + t*(b-a); }
-  function grad(hash, x, y) {
-    const h = hash & 3;
-    const u = h < 2 ? x : y;
-    const v = h < 2 ? y : x;
-    return ((h&1)?-u:u) + ((h&2)?-v:v);
-  }
-  return function(x, y) {
-    const X = Math.floor(x) & 255, Y = Math.floor(y) & 255;
-    x -= Math.floor(x); y -= Math.floor(y);
-    const u = fade(x), v = fade(y);
-    const a=perm[X]+Y, b=perm[X+1]+Y;
-    return lerp(
-      lerp(grad(perm[a],x,y),   grad(perm[b],x-1,y),   u),
-      lerp(grad(perm[a+1],x,y-1), grad(perm[b+1],x-1,y-1), u),
-      v
-    );
-  };
-}
-const noise = makeNoise();
-
-// ── AIS data layer ────────────────────────────────────────────────────────
-// Uses VesselFinder / AISHub public endpoints (no-key required for limited data)
-// Falls back gracefully to procedural generation if blocked by CORS / rate limit.
-
-let liveShips = [];
-let lastFetch = 0;
-const FETCH_INTERVAL = 30000; // 30 s
+// ── AIS live feed ─────────────────────────────────────────────────────────
+let liveShips = [], lastFetch = 0;
+const FETCH_INTERVAL = 30000;
 
 async function fetchAIS() {
   try {
-    // VesselFinder public vessels endpoint (limited, no auth required)
     const url = 'https://www.vesselfinder.com/api/pub/vesselsonmap?bbox=-180,-85,180,85&zoom=2&mmsi=&show_names=0';
-    const res  = await fetch(url, { cache: 'no-store' });
+    const res  = await fetch(url, { cache:'no-store' });
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
-    // data is array of [mmsi, lon, lat, heading, speed, type_code, ...]
-    liveShips = data.slice(0, 600).map(v => ({
-      mmsi:  v[0],
+    liveShips = data.slice(0,600).map(v=>({
       lon:   parseFloat(v[1]),
       lat:   parseFloat(v[2]),
-      speed: parseFloat(v[4]) || 12,
-      type:  aisTypeToCategory(parseInt(v[5]) || 70),
-    })).filter(s => isFinite(s.lon) && isFinite(s.lat));
-
+      speed: parseFloat(v[4])||12,
+      type:  aisType(parseInt(v[5])||70),
+    })).filter(s=>isFinite(s.lon)&&isFinite(s.lat));
     document.getElementById('hud-count').textContent = liveShips.length.toLocaleString();
-    const avgSpd = (liveShips.reduce((a,s)=>a+s.speed,0)/liveShips.length).toFixed(1);
-    document.getElementById('hud-speed').textContent = avgSpd;
-    document.getElementById('hud-time').textContent  = new Date().toLocaleTimeString() + ' ✓';
+    const avg = (liveShips.reduce((a,s)=>a+s.speed,0)/liveShips.length).toFixed(1);
+    document.getElementById('hud-speed').textContent = avg;
+    document.getElementById('hud-time').textContent  = new Date().toLocaleTimeString()+' ✓';
   } catch {
-    // CORS blocked or rate-limited — use procedural ships
-    document.getElementById('hud-time').textContent = 'Simulated ·' + new Date().toLocaleTimeString();
+    document.getElementById('hud-time').textContent = 'Simulated · '+new Date().toLocaleTimeString();
   }
 }
-
-function aisTypeToCategory(code) {
-  if (code >= 70 && code <= 79) return 'container';
-  if (code >= 80 && code <= 89) return 'tanker';
-  if (code >= 72 && code <= 75) return 'bulk';
-  if (code === 84 || code === 85) return 'lng';
+function aisType(c) {
+  if (c>=70&&c<=79) return 'container';
+  if (c>=80&&c<=89) return 'tanker';
+  if (c>=72&&c<=75) return 'bulk';
+  if (c===84||c===85) return 'lng';
   return 'general';
 }
 
 // ── Particle pool ─────────────────────────────────────────────────────────
-const MAX_PARTICLES = 1200;
+const MAX_PARTICLES = 1400;
 let particles = [];
 
-function spawnParticles() {
-  // seed from live ships if available
-  if (liveShips.length > 0) {
-    const needed = Math.min(liveShips.length, MAX_PARTICLES * 0.6);
-    for (let i = particles.length; i < needed; i++) {
-      const ship = liveShips[Math.floor(Math.random() * liveShips.length)];
-      particles.push(new Particle(ship));
-    }
-  }
-  // fill rest procedurally
+function fillParticles() {
   while (particles.length < MAX_PARTICLES) {
-    particles.push(new Particle(null));
+    const laneIdx = Math.floor(Math.random()*LANES.length);
+    const ship = liveShips.length && Math.random()<0.5
+      ? liveShips[Math.floor(Math.random()*liveShips.length)]
+      : null;
+    particles.push(new Particle(laneIdx, ship));
   }
 }
-spawnParticles();
+fillParticles();
 
-// ── Background — ocean depth gradient ────────────────────────────────────
-function drawBackground() {
-  ctx.fillStyle = '#000810';
-  ctx.fillRect(0, 0, W, H);
-
-  // subtle latitude bands (tropics, etc.)
-  const bands = [
-    { lat: 23.5,  color: 'rgba(20,60,80,0.07)' },
-    { lat: -23.5, color: 'rgba(20,60,80,0.07)' },
-    { lat: 66.5,  color: 'rgba(10,40,80,0.05)' },
-    { lat: -66.5, color: 'rgba(10,40,80,0.05)' },
-  ];
-  bands.forEach(({ lat, color }) => {
-    const y = latToY(lat);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 8]);
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(W, y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  });
-}
-
-// ── Lane glow paths ───────────────────────────────────────────────────────
-function drawLaneGlow(alpha) {
+// ── Lane glow ─────────────────────────────────────────────────────────────
+function drawLaneGlow() {
   LANES.forEach(lane => {
-    const pts = lane.waypoints.map(([lon,lat]) => [lonToX(lon), latToY(lat)]);
+    const pulse = 0.015 + 0.008*Math.sin(state.time*0.0004 + lane.phase);
+    const surgeBright = pulse + lane.surgeLevel * 0.12;
+    const pts = lane.waypoints.map(([lon,lat])=>[lonToX(lon),latToY(lat)]);
     ctx.beginPath();
     ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-    ctx.strokeStyle = lane.color + Math.round(alpha * 255).toString(16).padStart(2,'0');
-    ctx.lineWidth = 1.5;
+    for (let i=1; i<pts.length; i++) ctx.lineTo(pts[i][0],pts[i][1]);
+    ctx.strokeStyle = lane.color + Math.round(surgeBright*255).toString(16).padStart(2,'0');
+    ctx.lineWidth   = 1 + lane.surgeLevel*3;
     ctx.shadowColor = lane.color;
-    ctx.shadowBlur = 8;
+    ctx.shadowBlur  = 4 + lane.surgeLevel*16;
     ctx.stroke();
-    ctx.shadowBlur = 0;
+    ctx.shadowBlur  = 0;
   });
 }
 
-// ── HUD update ────────────────────────────────────────────────────────────
-const LANE_NAMES = [...new Set(LANES.map(l => l.name))];
-let hudLaneIdx = 0;
-setInterval(() => {
-  hudLaneIdx = (hudLaneIdx + 1) % LANE_NAMES.length;
-  document.getElementById('hud-lanes').textContent = LANES.length + ' corridors';
-}, 3000);
+// ── HUD ───────────────────────────────────────────────────────────────────
+let activeSurgeName = '';
+function updateHUD() {
+  const surging = LANES.filter(l=>l.surgeLevel>0.1).map(l=>l.name);
+  if (surging.length) activeSurgeName = surging[Math.floor(Math.random()*surging.length)];
+  document.getElementById('hud-lanes').textContent =
+    surging.length ? `${LANES.length} · surge: ${activeSurgeName}` : `${LANES.length} corridors`;
+  document.getElementById('hud-speed').textContent =
+    liveShips.length
+      ? (liveShips.reduce((a,s)=>a+s.speed,0)/liveShips.length * state.globalSpeed).toFixed(1)
+      : (12*state.globalSpeed).toFixed(1);
+}
+setInterval(updateHUD, 1500);
+
+// ── Surge burst: spawn extra particles on active lanes ───────────────────
+function spawnSurgeBurst() {
+  LANES.forEach((lane, li) => {
+    if (lane.surgeLevel > 0.5) {
+      const n = Math.floor(lane.surgeLevel * 8);
+      for (let i=0; i<n && particles.length < MAX_PARTICLES+200; i++) {
+        particles.push(new Particle(li, null));
+      }
+    }
+  });
+}
 
 // ── Main loop ─────────────────────────────────────────────────────────────
-let last = performance.now();
+let last  = performance.now();
 let frame = 0;
 
 function loop(now) {
-  const dt = Math.min((now - last) / 16.67, 3);
+  const dt = Math.min((now - last)/16.67, 3);
   last = now;
   frame++;
+  state.time = now;
 
-  // fade trail
-  ctx.globalAlpha = 0.18;
-  ctx.fillStyle = '#000810';
-  ctx.fillRect(0, 0, W, H);
+  // Evolving globals
+  state.globalSpeed = 0.55 + 0.45*Math.sin(now*0.00007) + 0.25*Math.sin(now*0.000031);
+  state.hue         = (now * 0.0025) % 360;
+  state.intensity   = 0.85 + 0.15*Math.sin(now*0.00015);
+
+  updateSurges(dt);
+
+  // Fade
+  ctx.globalAlpha = 0.15;
+  ctx.fillStyle   = '#000810';
+  ctx.fillRect(0,0,W,H);
   ctx.globalAlpha = 1;
 
-  // lane glow (subtle, pulsing)
-  const pulse = 0.02 + 0.01 * Math.sin(frame * 0.02);
-  drawLaneGlow(pulse);
+  drawLaneGlow();
 
-  // update & draw particles
+  // Update & draw particles
   particles = particles.filter(p => {
-    p.update(dt, noise);
-    if (p.isDead()) { return false; }
-    p.draw(ctx);
+    p.update(dt);
+    if (p.isDead()) return false;
+    p.draw();
     return true;
   });
 
-  // respawn
-  while (particles.length < MAX_PARTICLES) {
-    const ship = liveShips.length
-      ? liveShips[Math.floor(Math.random() * liveShips.length)]
-      : null;
-    particles.push(new Particle(ship));
+  // Maintain pool
+  if (frame % 3 === 0) {
+    spawnSurgeBurst();
+    fillParticles();
   }
 
-  // AIS fetch
+  // Trim overshoot from surge bursts
+  if (particles.length > MAX_PARTICLES + 300) {
+    particles.splice(0, particles.length - MAX_PARTICLES);
+  }
+
+  // AIS refresh
   if (now - lastFetch > FETCH_INTERVAL) {
     lastFetch = now;
     fetchAIS();
@@ -424,27 +453,34 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
-// initial full background paint
-drawBackground();
-fetchAIS();
-requestAnimationFrame(loop);
-
-// ── Mouse interaction: attract particles ─────────────────────────────────
+// ── Mouse attraction ──────────────────────────────────────────────────────
 let mouse = null;
-canvas.addEventListener('mousemove', e => { mouse = { x: e.clientX, y: e.clientY }; });
-canvas.addEventListener('mouseleave', () => { mouse = null; });
+canvas.addEventListener('mousemove', e => { mouse={x:e.clientX, y:e.clientY}; });
+canvas.addEventListener('mouseleave', () => { mouse=null; });
 
-// inject attraction into particle update
 const _origUpdate = Particle.prototype.update;
-Particle.prototype.update = function(dt, noise) {
-  _origUpdate.call(this, dt, noise);
+Particle.prototype.update = function(dt) {
+  _origUpdate.call(this, dt);
   if (mouse) {
-    const dx = mouse.x - this.x, dy = mouse.y - this.y;
-    const d  = Math.hypot(dx, dy);
-    if (d < 180 && d > 0) {
-      const f = (1 - d/180) * 0.4;
-      this.x += (dx/d) * f;
-      this.y += (dy/d) * f;
-    }
+    const dx=mouse.x-this.x, dy=mouse.y-this.y, d=Math.hypot(dx,dy);
+    if (d<200&&d>0) { const f=(1-d/200)*0.5; this.x+=dx/d*f; this.y+=dy/d*f; }
   }
 };
+
+// ── Click: trigger surge on nearest lane ─────────────────────────────────
+canvas.addEventListener('click', e => {
+  const lon = xToLon(e.clientX), lat = yToLat(e.clientY);
+  let best = Infinity, bestLane = 0;
+  LANES.forEach((lane, i) => {
+    const inf = laneInfluence(lon, lat, lane);
+    if (inf > best || best===Infinity) { best=inf; bestLane=i; }
+  });
+  LANES[bestLane].surgeLevel = 1;
+  LANES[bestLane].surgeTimer = 0;
+});
+
+// Boot
+ctx.fillStyle = '#000810';
+ctx.fillRect(0,0,W,H);
+fetchAIS();
+requestAnimationFrame(loop);
